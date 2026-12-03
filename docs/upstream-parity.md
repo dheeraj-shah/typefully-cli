@@ -1,10 +1,11 @@
 # Typefully upstream parity baseline
 
-Latest review: **2026-11-19**, release 0.5.1 / main `65780608`, plus proposed engagement support.
-See the [current operation matrix, new engagement contract, and limits](upstream-parity-2026-11-26.md).
-The [November 5 baseline](upstream-parity-2026-11-05.md) remains historical evidence.
-It distinguishes the freshly verified public request snapshot from historical
-authenticated MCP evidence. The sections below
+Latest review: **2026-12-03** on draft PR #22, based on release 0.5.1 / main `65780608`.
+See the [December 3 evidence and changes](upstream-parity-2026-12-03.md) and the
+[complete operation/field matrix rechecked on December 3](upstream-parity-2026-11-26.md).
+Earlier reviews: [November 19](upstream-parity-2026-11-19.md),
+[November 12](upstream-parity-2026-11-12.md), [November 5](upstream-parity-2026-11-05.md).
+The sections below
 are the **historical October 29 baseline**, not a fresh authenticated check.
 
 Reviewed 2026-10-29 against CLI 0.2.1 / main `82fd5948`.

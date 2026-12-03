@@ -31,6 +31,10 @@ def validate_length(value, minimum, maximum, name):
         invalid(f"{name} must contain {minimum}..{maximum} characters")
 
 
+DRAFT_TAG_LIMIT = 10
+DRAFT_TAG_COUNT_ERROR = "A draft can have at most 10 tags"
+
+
 MEDIA_COUNT_ERROR = "A post can attach at most 20 media IDs"
 
 

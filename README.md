@@ -298,6 +298,9 @@ All account-scoped commands accept `--api-key`, `--account`, `--json`, `--quiet`
 
 **Draft options:** `--schedule ISO|next|now`, `--plan ISO|next`, `--platform x,linkedin`, `--tag SLUG` (repeatable, auto-created), `--title`, `--media ID`, `--share`, `--reply-to URL`, `--scratchpad`, `--qrt URL`, `--threadify`, `--auto-retweet/--no-auto-retweet`, `--auto-plug/--no-auto-plug`, `--file` (read from file), `--community ID` (X community), `--paid-partnership`, `--made-with-ai`, `--hide-link-preview`.
 
+A draft takes up to 10 distinct tags. Existing tag names and their slugs count once. Batch skips an oversized entry without creating its tags and continues with valid entries.
+
+
 **Update options:** all draft options plus `--append` (add posts to existing thread)
 
 Run `typefully COMMAND --help` for full option details.
@@ -446,7 +449,7 @@ See the [November 12 source/capability baseline](docs/upstream-parity-2026-11-12
 
 ### Planning times and nullable output
 
-`draft --plan` uses your configured timezone for timestamps without an explicit
+`draft --plan` and `thread --plan` use your configured timezone for timestamps without an explicit
 offset, just like scheduling. Explicit offsets are preserved. Planned drafts
 remain inert until you explicitly schedule/publish them. Empty API previews and
 nullable platform configurations no longer cause list/recent output failures.

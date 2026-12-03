@@ -28,6 +28,7 @@ from typefully_cli.completions import completions
 from typefully_cli.telemetry import record_usage
 from typefully_cli.profile_sharing import maybe_sync_profiles
 from typefully_cli.validation import (
+    DRAFT_TAG_COUNT_ERROR, DRAFT_TAG_LIMIT,
     COMMENT_PLATFORMS, DRAFT_ORDERS, DRAFT_STATUSES,
     validate_article_input, validate_article_options,
     validate_choice, validate_length, validate_media_count, validate_queue_dates,
@@ -687,6 +688,9 @@ def draft(
     if input_file:
         with open(input_file, encoding="utf-8") as fh:
             text = fh.read().strip()
+    if plan == "now":
+        raise TypefullyError("Planning requires a future date or next; use --schedule to publish",
+                            code="invalid_input")
     if schedule and plan:
         raise TypefullyError("--schedule and --plan are mutually exclusive", code="invalid_input")
     if not text and not content_markdown:
@@ -709,7 +713,7 @@ def draft(
             mastodon=mastodon, substack=substack, all_platforms=all_platforms,
         )
 
-        tag_map = client.resolve_tag_slugs(ssid, list(tags)) if tags else {}
+        tag_map = client.resolve_tag_slugs(ssid, list(tags), for_draft=True) if tags else {}
 
         payload = _build_draft_payload(
             posts_text=[text] if text else [], schedule=schedule, plan=plan,
@@ -735,6 +739,7 @@ def draft(
 @click.argument("posts", nargs=-1, required=True)
 @click.option("--schedule", default=None, help="ISO datetime, 'next', or 'now'")
 @click.option("--tag", "tags", multiple=True, help="Tag name or existing slug (repeatable; names auto-created)")
+@click.option("--plan", default=None, help="ISO datetime or 'next' (does not publish)")
 @click.option("--title", default=None)
 @click.option("--media", default=None, help="Up to 20 comma-separated media IDs (first post)")
 @click.option("--share/--no-share", default=False)
@@ -761,7 +766,7 @@ def draft(
 @shared_options
 @error_handler
 def thread(
-    posts, schedule, tags, title, media, share, reply_to, scratchpad,
+    posts, schedule, plan, tags, title, media, share, reply_to, scratchpad,
     qrt, auto_retweet, auto_plug,
     linkedin, threads, bluesky, mastodon, all_platforms, community, platform, substack,
     paid_partnership, made_with_ai, hide_link_preview,
@@ -770,6 +775,11 @@ def thread(
     api_key, account, use_text, use_json, quiet, debug,
 ):
     """Create a multi-post thread. Provide 2+ posts as separate arguments."""
+    if plan == "now":
+        raise TypefullyError("Planning requires a future date or next; use --schedule to publish",
+                            code="invalid_input")
+    if schedule and plan:
+        raise TypefullyError("--schedule and --plan are mutually exclusive", code="invalid_input")
     validate_article_input(platform, None, None, locals())
     if media:
         validate_media_count(media.split(","))
@@ -791,6 +801,7 @@ def thread(
     client, console, cfg = _get_client_and_console(api_key, quiet, debug=debug)
     use_text = _resolve_text_mode(use_text, use_json, cfg)
     schedule = _apply_timezone(schedule, cfg)
+    plan = _apply_timezone(plan, cfg)
     linkedin, threads, bluesky, mastodon = _apply_default_platforms(
         cfg, linkedin, threads, bluesky, mastodon, all_platforms,
     )
@@ -804,10 +815,10 @@ def thread(
             mastodon=mastodon, substack=substack, all_platforms=all_platforms,
         )
 
-        tag_map = client.resolve_tag_slugs(ssid, list(tags)) if tags else {}
+        tag_map = client.resolve_tag_slugs(ssid, list(tags), for_draft=True) if tags else {}
 
         payload = _build_draft_payload(
-            posts_text=posts_list, schedule=schedule,
+            posts_text=posts_list, schedule=schedule, plan=plan,
             tags=list(dict.fromkeys(tag_map.values())),
             title=title, media=media, share=share, reply_to=reply_to,
             scratchpad=scratchpad, threadify=False,
@@ -929,19 +940,22 @@ def update(
         linkedin_reshare_target=linkedin_reshare_target,
     )
 
+    if plan == "now":
+        raise TypefullyError("Planning requires a future date or next; use --schedule to publish",
+                            code="invalid_input")
+    if schedule and plan:
+        raise TypefullyError("--schedule and --plan are mutually exclusive", code="invalid_input")
     client, console, cfg = _get_client_and_console(api_key, quiet, debug=debug)
     use_text = _resolve_text_mode(use_text, use_json, cfg)
     if input_file:
         with open(input_file, encoding="utf-8") as fh:
             text = fh.read().strip()
-    if schedule and plan:
-        raise TypefullyError("--schedule and --plan are mutually exclusive", code="invalid_input")
     schedule = _apply_timezone(schedule, cfg)
     plan = _apply_timezone(plan, cfg)
     with client:
         ssid = _resolve_account_id(client, account, cfg)
 
-        tag_map = client.resolve_tag_slugs(ssid, list(tags)) if tags else {}
+        tag_map = client.resolve_tag_slugs(ssid, list(tags), for_draft=True) if tags else {}
 
         payload: dict[str, Any] = {}
 
@@ -1317,28 +1331,33 @@ def batch(file_path, schedule, tags, share, dry_run, output_file, api_key, accou
             write_success(result)
         return
 
-    invalid_media = {}
+    invalid_entries = {}
     for i, entry in enumerate(entries):
         try:
             validate_media_count(entry.media_ids)
         except TypefullyError as error:
-            invalid_media[i] = str(error)
+            invalid_entries[i] = str(error)
 
     client, console, cfg = _get_client_and_console(api_key, quiet, debug=debug)
     with client:
         ssid = _resolve_account_id(client, account, cfg)
 
         # Tags for locally invalid entries must not trigger upstream writes.
-        all_tags = {name for i, e in enumerate(entries) if i not in invalid_media for name in e.tags}
-        tag_map = client.resolve_tag_slugs(ssid, sorted(all_tags)) if all_tags else {}
+        tag_groups = {i: entry.tags for i, entry in enumerate(entries) if i not in invalid_entries}
+        if any(len(group) > DRAFT_TAG_LIMIT for group in tag_groups.values()):
+            tag_map, oversized = client.resolve_batch_tag_slugs(ssid, tag_groups)
+            invalid_entries.update({i: DRAFT_TAG_COUNT_ERROR for i in oversized})
+        else:
+            all_tags = sorted({name for group in tag_groups.values() for name in group})
+            tag_map = client.resolve_tag_slugs(ssid, all_tags) if all_tags else {}
 
         created: list[dict] = []
         errors: list[dict] = []
 
         for i, entry in enumerate(entries):
-            if i in invalid_media:
+            if i in invalid_entries:
                 errors.append({
-                    "index": i, "message": invalid_media[i], "preview": entry.posts[0][:50],
+                    "index": i, "message": invalid_entries[i], "preview": entry.posts[0][:50],
                 })
                 continue
             if i > 0:
@@ -1798,6 +1817,8 @@ def schedule_cmd(draft_id, schedule_time, api_key, account, use_text, use_json, 
 @error_handler
 def plan_cmd(draft_id, plan_time, api_key, account, use_text, use_json, quiet, debug):
     """Place a draft on calendar without scheduling publication."""
+    if plan_time == "now":
+        raise TypefullyError("Planning requires a future date or next", code="invalid_input")
     client, console, cfg = _get_client_and_console(api_key, quiet, debug=debug)
     use_text = _resolve_text_mode(use_text, use_json, cfg)
     plan_time = _apply_timezone(plan_time, cfg) or plan_time

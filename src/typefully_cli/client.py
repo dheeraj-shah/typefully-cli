@@ -9,7 +9,7 @@ import time
 import httpx
 
 from typefully_cli.exceptions import AccountError, APIError, TypefullyError
-from typefully_cli.validation import validate_length
+from typefully_cli.validation import DRAFT_TAG_COUNT_ERROR, DRAFT_TAG_LIMIT, validate_length
 
 
 def _rate_limit_info(headers: httpx.Headers) -> dict:
@@ -241,14 +241,31 @@ class TypefullyClient:
                     warnings.append(f"Could not create tag '{name}'")
         return warnings
 
-    def resolve_tag_slugs(self, social_set_id: int, values: list[str]) -> dict[str, str]:
+    def resolve_tag_slugs(
+        self, social_set_id: int, values: list[str], *, for_draft: bool = False,
+    ) -> dict[str, str]:
+        groups = {0: values} if for_draft else None
+        resolved, oversized = self._resolve_tag_slugs(social_set_id, values, groups)
+        if oversized:
+            raise TypefullyError(DRAFT_TAG_COUNT_ERROR, code="invalid_input")
+        return resolved
+
+    def resolve_batch_tag_slugs(
+        self, social_set_id: int, groups: dict[int, list[str]],
+    ) -> tuple[dict[str, str], set[int]]:
+        values = sorted({tag for group in groups.values() for tag in group})
+        return self._resolve_tag_slugs(social_set_id, values, groups)
+
+    def _resolve_tag_slugs(
+        self, social_set_id: int, values: list[str], groups: dict[int, list[str]] | None,
+    ) -> tuple[dict[str, str], set[int]]:
         """Map each input name/exact slug to its authoritative slug before draft writes.
 
         Unlike ensure_tags (which retains its warning-list contract), resolution
         failures are fatal. Never guess slugs from display names.
         """
         if not values:
-            return {}
+            return {}, set()
         tags = []
         offset = 0
         while True:
@@ -284,6 +301,24 @@ class TypefullyClient:
                 return slug
             return aliases.get(value.casefold())
 
+        oversized = set()
+        if groups is not None:
+            def identity(value):
+                slug = find(value)
+                return ("slug", slug) if slug is not None else ("new", value.casefold())
+
+            oversized = {
+                index for index, group in groups.items()
+                if len(group) > DRAFT_TAG_LIMIT
+                and len({identity(value) for value in group}) > DRAFT_TAG_LIMIT
+            }
+            if oversized:
+                valid_tags = {
+                    value for index, group in groups.items() if index not in oversized
+                    for value in group
+                }
+                values = [value for value in values if value in valid_tags]
+
         # Validate all new names before creating any tags.
         for value in values:
             if find(value) is None:
@@ -299,7 +334,7 @@ class TypefullyClient:
                 tags.append({"name": value, **created})
                 aliases[value.casefold()] = slug
             resolved[value] = slug
-        return resolved
+        return resolved, oversized
 
     # --- Media ---
 
