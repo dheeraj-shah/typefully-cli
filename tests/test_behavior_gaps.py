@@ -318,3 +318,81 @@ def test_update_nullable_selected_platform(append):
         assert result.exit_code == 1, result.output
         assert "invalid_input" in result.output + result.stderr
         client.update_draft.assert_not_called()
+
+
+@pytest.mark.parametrize("args", [["draft", "Hello"], ["thread", "One", "Two"], ["update", "2"]])
+def test_draft_tag_limit_precedes_tag_and_draft_writes(args):
+    client = client_with_tags([])
+    client.resolve_account = MagicMock(return_value=1)
+    client.create_draft = MagicMock()
+    client.update_draft = MagicMock()
+    flags = [part for i in range(11) for part in ("--tag", f"Uncreated {i}")]
+    with client, patch("typefully_cli.cli._get_client_and_console",
+                       return_value=(client, Console(quiet=True), Config(default_account="offline"))):
+        result = runner().invoke(cli, [*args, *flags, "--json", "--quiet"])
+    assert result.exit_code == 1, result.output
+    assert "at most 10 tags" in result.stderr
+    client.create_tag.assert_not_called()
+    client.create_draft.assert_not_called()
+    client.update_draft.assert_not_called()
+
+
+def test_draft_cap_counts_authoritative_slugs_not_existing_aliases():
+    tags = [{"name": f"Label {i}", "slug": f"slug-{i}"} for i in range(10)]
+    with client_with_tags(tags) as client:
+        supplied = [tag["slug"] for tag in tags] + ["Label 0", "label 0"]
+        resolved = client.resolve_tag_slugs(1, supplied, for_draft=True)
+        assert set(resolved.values()) == {tag["slug"] for tag in tags}
+        client.create_tag.assert_not_called()
+
+
+def test_batch_skips_oversized_tag_group_and_keeps_valid_draft(tmp_path):
+    path = tmp_path / "batch.txt"
+    path.write_text("".join(f"tag: Rejected {i}\n" for i in range(11)) +
+                    "Rejected post\n---\ntag: New Tag\nAccepted post\n")
+    client = client_with_tags([])
+    client.resolve_account = MagicMock(return_value=1)
+    client.create_draft = MagicMock(return_value={"id": 2})
+    client.rate_delay = MagicMock()
+    with client, patch("typefully_cli.cli._get_client_and_console",
+                       return_value=(client, Console(quiet=True), Config(default_account="offline"))):
+        result = runner().invoke(cli, ["batch", str(path), "--json", "--quiet"])
+    assert result.exit_code == 3, result.output
+    result_data = json.loads(result.stdout)["data"]
+    assert "at most 10 tags" in result_data["errors"][0]["message"]
+    client.create_tag.assert_called_once_with(1, "New Tag")
+    client.create_draft.assert_called_once()
+    assert client.create_draft.call_args.args[1]["tags"] == ["opaque-72"]
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("next", "next-free-slot"),
+    ("2027-01-04T10:15", "2027-01-04T05:15:00Z"),
+])
+def test_thread_plan_never_sends_publish_at(value, expected):
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.resolve_account.return_value = 1
+    client.create_draft.return_value = {"id": 2}
+    cfg = Config(default_account="offline", timezone="Asia/Almaty")
+    with patch("typefully_cli.cli._get_client_and_console",
+               return_value=(client, Console(quiet=True), cfg)):
+        result = runner().invoke(cli, ["thread", "One", "Two", "--plan", value, "--json"])
+    assert result.exit_code == 0, result.output
+    body = client.create_draft.call_args.args[1]
+    assert body["plan_at"] == expected and "publish_at" not in body
+
+
+@pytest.mark.parametrize("args", [
+    ["draft", "One", "--plan", "now"],
+    ["thread", "One", "Two", "--plan", "now"],
+    ["thread", "One", "Two", "--plan", "next", "--schedule", "next"],
+    ["update", "2", "--plan", "now"],
+    ["plan", "2", "--time", "now"],
+])
+def test_invalid_planning_stops_before_auth(args):
+    with patch("typefully_cli.cli._get_client_and_console") as auth:
+        result = runner().invoke(cli, args)
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stderr)["error"]["code"] == "invalid_input"
+    auth.assert_not_called()
