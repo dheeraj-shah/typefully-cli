@@ -247,6 +247,15 @@ def collect(cache, fetcher=fetch, sources=SOURCES):
     report = ["Typefully public-source monitoring report", ""]
     for name in changes:
         report.append(f"- Changed: {name}: {sources[name][0]}")
+    if (
+        "api-docs" in changes and "api-schema" not in changes
+        and "api-schema" in baseline and "api-schema" in pending
+        and not any(failure["source"] == "api-schema" for failure in failures)
+    ):
+        report.append(
+            "- API docs text changed, but the canonical OpenAPI digest did not. "
+            "Review prose for behavior changes not encoded in the schema."
+        )
     for failure in failures:
         name = failure["source"]
         report.append(f"- Fetch/validation failed: {name} ({failure['error']}): {sources[name][0]}")
