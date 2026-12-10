@@ -228,3 +228,25 @@ def test_unresolved_semantic_flight_references_preserve_baseline(tmp_path, locat
     assert result["failed"] == [{"source": "api-schema", "error": "ValueError"}]
     monitor.commit(tmp_path)
     assert (tmp_path / "baseline-v2.json").read_text() == old
+
+
+@pytest.mark.parametrize("schema_state", ["unchanged", "changed", "unavailable"])
+def test_docs_change_describes_only_verified_schema_status(tmp_path, schema_state):
+    sources = {
+        "api-docs": ("https://example.invalid", "html", "Typefully"),
+        "api-schema": ("https://example.invalid", "openapi", "Typefully"),
+    }
+    monitor.collect(tmp_path, lambda _: api_page(api_spec()), sources)
+    monitor.commit(tmp_path)
+    changed_prose = "<p>New schedule behavior guidance</p>"
+    updated = {
+        "unchanged": api_page(api_spec()),
+        "changed": api_page(api_spec(33)),
+        "unavailable": page(),
+    }[schema_state]
+    result = monitor.collect(tmp_path, lambda _: updated + changed_prose, sources)
+    report = (tmp_path / "report.md").read_text()
+    assert "api-docs" in result["changed"]
+    assert ("canonical OpenAPI digest did not" in report) == (schema_state == "unchanged")
+    assert ("api-schema" in result["changed"]) == (schema_state == "changed")
+    assert bool(result["failed"]) == (schema_state == "unavailable")
